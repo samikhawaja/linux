@@ -524,6 +524,9 @@ struct iommufd_device {
 	bool enforce_cache_coherency;
 	struct iommufd_vdevice *vdev;
 	bool destroying;
+#ifdef CONFIG_IOMMU_LIVEUPDATE
+	bool liveupdate_preserved;
+#endif
 };
 
 static inline struct iommufd_device *
@@ -746,6 +749,7 @@ int iommufd_liveupdate_register(void);
 void iommufd_liveupdate_unregister(void);
 
 int iommufd_hwpt_liveupdate_mark_preserve(struct iommufd_ucmd *ucmd);
+void iommufd_device_unpreserve_locked(struct iommufd_device *idev);
 #else
 static inline int iommufd_liveupdate_register(void)
 {
@@ -759,6 +763,10 @@ static inline void iommufd_liveupdate_unregister(void)
 static inline int iommufd_hwpt_liveupdate_mark_preserve(struct iommufd_ucmd *ucmd)
 {
 	return -ENOTTY;
+}
+
+static inline void iommufd_device_unpreserve_locked(struct iommufd_device *idev)
+{
 }
 #endif
 
