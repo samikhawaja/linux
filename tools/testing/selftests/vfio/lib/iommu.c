@@ -27,7 +27,8 @@
  * Ordered by preference, i.e. iommu_init(NULL) picks the first mode in this
  * list that is available on the current system.
  *
- * Reminder: Keep in sync with FIXTURE_VARIANT_ADD_ALL_IOMMU_MODES().
+ * Reminder: Keep in sync with FIXTURE_VARIANT_ADD_ALL_IOMMU_MODES(), which
+ * deliberately leaves out the noiommu modes.
  */
 static const struct iommu_mode iommu_modes[] = {
 	{
@@ -52,6 +53,10 @@ static const struct iommu_mode iommu_modes[] = {
 		.name = MODE_IOMMUFD_COMPAT_TYPE1,
 		.container_path = "/dev/iommu",
 		.iommu_type = VFIO_TYPE1_IOMMU,
+	},
+	{
+		.name = MODE_IOMMUFD_NOIOMMU,
+		.noiommu = true,
 	},
 };
 
