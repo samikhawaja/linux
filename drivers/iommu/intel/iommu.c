@@ -3167,6 +3167,25 @@ intel_iommu_domain_alloc_second_stage(struct device *dev,
 	return &dmar_domain->domain;
 }
 
+/*
+ * A restored device translates through the preserved page table, so use the
+ * stage of its preserved RID_PASID entry. The stage allocators reject flags
+ * that the stage doesn't support.
+ */
+static struct iommu_domain *
+intel_iommu_domain_alloc_restored(struct device *dev, struct intel_iommu *iommu,
+				  u32 flags)
+{
+	switch (intel_iommu_restored_pgtt(dev)) {
+	case PASID_ENTRY_PGTT_FL_ONLY:
+		return intel_iommu_domain_alloc_first_stage(dev, iommu, flags);
+	case PASID_ENTRY_PGTT_SL_ONLY:
+		return intel_iommu_domain_alloc_second_stage(dev, iommu, flags);
+	default:
+		return ERR_PTR(-EINVAL);
+	}
+}
+
 static struct iommu_domain *
 intel_iommu_domain_alloc_paging_flags(struct device *dev, u32 flags,
 				      const struct iommu_user_data *user_data)
@@ -3177,6 +3196,10 @@ intel_iommu_domain_alloc_paging_flags(struct device *dev, u32 flags,
 
 	if (user_data)
 		return ERR_PTR(-EOPNOTSUPP);
+
+	if (flags & IOMMU_ALLOC_LIVEUPDATE_RESTORE)
+		return intel_iommu_domain_alloc_restored(dev, iommu,
+				flags & ~IOMMU_ALLOC_LIVEUPDATE_RESTORE);
 
 	/* Prefer first stage if possible by default. */
 	domain = intel_iommu_domain_alloc_first_stage(dev, iommu, flags);
@@ -3317,6 +3340,9 @@ static int intel_iommu_attach_device(struct iommu_domain *domain,
 				     struct iommu_domain *old)
 {
 	int ret;
+
+	if (dev_iommu_restored_state(dev) && iommu_domain_restored_state(domain))
+		return intel_iommu_attach_restored_device(domain, dev);
 
 	device_block_translation(dev);
 
@@ -3552,6 +3578,7 @@ static void intel_iommu_probe_finalize(struct device *dev)
 static void intel_iommu_release_device(struct device *dev)
 {
 	struct device_domain_info *info = dev_iommu_priv_get(dev);
+	bool restored = dev_iommu_restored_state(dev);
 	struct intel_iommu *iommu = info->iommu;
 
 	iommu_disable_pci_pri(info);
@@ -3562,15 +3589,22 @@ static void intel_iommu_release_device(struct device *dev)
 		info->pasid_enabled = 0;
 	}
 
+	if (restored)
+		intel_iommu_detach_restored_device(dev);
+
 	mutex_lock(&iommu->iopf_lock);
 	device_rbtree_remove(info);
 	mutex_unlock(&iommu->iopf_lock);
 
-	if (sm_supported(iommu) && !dev_is_real_dma_subdevice(dev) &&
+	if (!restored && sm_supported(iommu) &&
+	    !dev_is_real_dma_subdevice(dev) &&
 	    !context_copied(iommu, info->bus, info->devfn))
 		intel_pasid_teardown_sm_context(dev);
 
-	intel_pasid_free_table(dev);
+	if (!restored)
+		intel_pasid_free_table(dev);
+	else
+		kfree(info->pasid_table);
 	intel_iommu_debugfs_remove_dev(info);
 	kfree(info);
 }
