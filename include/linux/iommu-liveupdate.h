@@ -13,6 +13,13 @@
 #include <linux/liveupdate.h>
 #include <linux/kho/abi/iommu.h>
 
+/*
+ * Kernel internal flag for domain_alloc_paging_flags(), not part of the
+ * iommufd uAPI. Tells the driver to allocate the restored domain of a device
+ * preserved across live update.
+ */
+#define IOMMU_ALLOC_LIVEUPDATE_RESTORE	(1U << 31)
+
 /**
  * iommu_restored_device_iter_fn - Callback for iterating restored devices
  * @ser: Pointer to serialized device state
@@ -85,8 +92,11 @@ static inline struct iommu_device_ser *dev_iommu_restored_state(struct device *d
 	return NULL;
 }
 
+struct iommu_domain *iommu_restore_domain(struct device *dev,
+					  struct iommu_device_ser *ser);
 int iommu_for_each_restored_device(iommu_restored_device_iter_fn fn,
 				   void *arg);
+void iommu_init_device_restored_data(struct device *dev);
 struct iommu_hw_ser *iommu_get_restored_state(u64 token, enum iommu_type_ser type);
 int iommu_preserve_domain(struct iommu_domain *domain, struct iommu_domain_ser **ser);
 void iommu_unpreserve_domain(struct iommu_domain *domain);
@@ -130,9 +140,19 @@ iommu_domain_restored_state(struct iommu_domain *domain)
 	return NULL;
 }
 
+static inline struct iommu_domain *iommu_restore_domain(struct device *dev,
+							struct iommu_device_ser *ser)
+{
+	return ERR_PTR(-EOPNOTSUPP);
+}
+
 static inline int iommu_for_each_restored_device(iommu_restored_device_iter_fn fn, void *arg)
 {
 	return -EOPNOTSUPP;
+}
+
+static inline void iommu_init_device_restored_data(struct device *dev)
+{
 }
 
 static inline struct iommu_hw_ser *iommu_get_restored_state(u64 token, enum iommu_type_ser type)
