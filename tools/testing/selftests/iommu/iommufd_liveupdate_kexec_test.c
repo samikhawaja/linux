@@ -23,7 +23,6 @@
 #include <libliveupdate.h>
 
 #include "../kselftest.h"
-#include "../../../../drivers/iommu/iommufd/iommufd_test.h"
 
 #define ksft_assert(condition) \
 	do { \
@@ -37,6 +36,7 @@ static const char iommufd_session[] = "iommufd-test-cdev";
 
 static const uint64_t STATE_TOKEN;
 static const uint64_t IOMMUFD_TOKEN = 0x123456;
+static const uint64_t CDEV_TOKEN = 0x654321;
 static const uint64_t HWPT_TOKEN = 0x789012;
 static const uint64_t MEMFD_TOKEN = 0x890123;
 
@@ -89,8 +89,7 @@ static int create_memfd(size_t size)
 			fail_exit("luo_session_preserve_fd(%s) failed", #token); \
 	} while (0)
 
-static uint32_t setup_iommufd(int iommufd, int memfd, int cdev_fd,
-			      uint32_t *dev_id)
+static uint32_t setup_iommufd(int iommufd, int memfd, int cdev_fd)
 {
 	struct vfio_device_bind_iommufd bind = {
 		.argsz = sizeof(bind),
@@ -149,20 +148,7 @@ static uint32_t setup_iommufd(int iommufd, int memfd, int cdev_fd,
 		fail_exit("IOMMU_HWPT_LIVEUPDATE_MARK_PRESERVE failed");
 	}
 
-	*dev_id = bind.out_devid;
 	return alloc_data.out_ioas_id;
-}
-
-/* Preserve the IOMMU state of the device, using the iommufd selftest support. */
-static int preserve_device(int iommufd, uint32_t dev_id)
-{
-	struct iommu_test_cmd cmd = {
-		.size = sizeof(cmd),
-		.op = IOMMU_TEST_OP_LIVEUPDATE_PRESERVE_DEV,
-		.id = dev_id,
-	};
-
-	return ioctl(iommufd, IOMMU_TEST_CMD, &cmd);
 }
 
 static void before_kexec(int luo_fd)
@@ -173,7 +159,7 @@ static void before_kexec(int luo_fd)
 		.length = SZ_1M,
 	};
 	int iommufd, cdev_fd, memfd, session;
-	uint32_t ioas_id, dev_id;
+	uint32_t ioas_id;
 
 	create_state_file(luo_fd, state_session, STATE_TOKEN, /*next_stage=*/2);
 
@@ -185,13 +171,11 @@ static void before_kexec(int luo_fd)
 	memfd = create_memfd(SZ_2M);
 	cdev_fd = open_cdev(device_cdev_path);
 
-	ioas_id = setup_iommufd(iommufd, memfd, cdev_fd, &dev_id);
+	ioas_id = setup_iommufd(iommufd, memfd, cdev_fd);
 
-	/* Cannot preserve the device before its HWPT is preserved. */
-	if (!preserve_device(iommufd, dev_id))
-		fail_exit("Preserving device before iommufd should fail");
-	if (errno == ENOTTY)
-		ksft_exit_skip("IOMMUFD selftest support not enabled\n");
+	/* Cannot preserve the cdev before its iommufd is preserved. */
+	if (!luo_session_preserve_fd(session, cdev_fd, CDEV_TOKEN))
+		fail_exit("Preserving cdev without iommufd should fail");
 
 	/* Cannot preserve iommufd without preserving memfd. */
 	if (!luo_session_preserve_fd(session, iommufd, IOMMUFD_TOKEN))
@@ -211,14 +195,9 @@ static void before_kexec(int luo_fd)
 	test_ioctl(iommufd, IOMMU_IOAS_UNMAP, &unmap);
 
 	test_luo_session_preserve_fd(session, iommufd, IOMMUFD_TOKEN);
+	test_luo_session_preserve_fd(session, cdev_fd, CDEV_TOKEN);
 
-	if (preserve_device(iommufd, dev_id))
-		fail_exit("Preserving device failed");
-
-	if (!preserve_device(iommufd, dev_id) || errno != EBUSY)
-		fail_exit("Preserving device twice should fail with EBUSY");
-
-	/* Closing the session unpreserves the device and the iommufd. */
+	/* Closing the session unpreserves the cdev and the iommufd. */
 	close(session);
 	session = luo_create_session(luo_fd, iommufd_session);
 	if (session < 0)
@@ -226,9 +205,7 @@ static void before_kexec(int luo_fd)
 
 	test_luo_session_preserve_fd(session, memfd, MEMFD_TOKEN);
 	test_luo_session_preserve_fd(session, iommufd, IOMMUFD_TOKEN);
-
-	if (preserve_device(iommufd, dev_id))
-		fail_exit("Preserving device failed");
+	test_luo_session_preserve_fd(session, cdev_fd, CDEV_TOKEN);
 
 	close(luo_fd);
 	daemonize_and_wait();
@@ -236,26 +213,10 @@ static void before_kexec(int luo_fd)
 
 static void after_kexec(int luo_fd, int state_session_fd)
 {
-	struct vfio_device_bind_iommufd bind = {
-		.argsz = sizeof(bind),
-		.flags = 0,
-	};
 	int iommufd, cdev_fd, session, stage;
 
 	restore_and_read_stage(state_session_fd, STATE_TOKEN, &stage);
 	ksft_assert(stage == 2);
-
-	/* The restored device is owned until its iommufd is restored. */
-	cdev_fd = open(device_cdev_path, O_RDWR);
-	if (cdev_fd < 0)
-		fail_exit("Failed to open VFIO cdev: %s", device_cdev_path);
-
-	bind.iommufd = open("/dev/iommu", O_RDWR);
-	if (bind.iommufd < 0)
-		fail_exit("Failed to open /dev/iommu");
-
-	if (!ioctl(cdev_fd, VFIO_DEVICE_BIND_IOMMUFD, &bind) || errno != EPERM)
-		fail_exit("Binding the restored device should fail with EPERM");
 
 	session = luo_retrieve_session(luo_fd, iommufd_session);
 	if (session < 0)
@@ -264,6 +225,11 @@ static void after_kexec(int luo_fd, int state_session_fd)
 	iommufd = luo_session_retrieve_fd(session, IOMMUFD_TOKEN);
 	if (iommufd >= 0)
 		fail_exit("iommufd should not be retrievable yet");
+
+	/* The cdev can only be retrieved together with its iommufd. */
+	cdev_fd = luo_session_retrieve_fd(session, CDEV_TOKEN);
+	if (cdev_fd >= 0)
+		fail_exit("cdev should not be retrievable without its iommufd");
 
 	/* Should fail */
 	if (luo_session_finish(session) == 0)
