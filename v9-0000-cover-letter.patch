@@ -253,10 +253,17 @@ v9:
   - Pass IOMMU_ALLOC_LIVEUPDATE_RESTORE to the driver to allocate the
     restored domain.
   - Don't enable ATS for a restored device.
-  - Mask the perf interrupt of a preserved IOMMU during shutdown.
+  - Mask the perf interrupt of a preserved IOMMU during shutdown, if it
+    is enabled.
   - Hold a users reference on HWPT preserve instead of object lock.
   - Unpreserve the device in iommufd_hw_pagetable_detach() under the
     igroup lock to fix a race with iommufd_device_preserve().
+  - Reject auto domain and noiommu HWPTs in the mark ioctl.
+  - Refuse preservation if the IOAS has in-kernel access users.
+  - Check that the preserved memfd folios are below i_size.
+  - Panic if probing a restored device fails.
+  - Fail the selftest instead of skipping it if the devices can't be
+    opened after kexec.
   - Sort includes, drop an inline in a .c file, forward declare struct
     liveupdate_session.
   - Update the commit messages of patches 02, 09, 11 and 16.
